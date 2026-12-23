@@ -4,33 +4,42 @@ import math
 import random
 import tkinter as tk
 
-# 논리 기준 해상도 및 그리드
+try:
+    from PIL import Image, ImageTk
+    HAS_PIL = True
+except ImportError:
+    HAS_PIL = False
+
+# 논리 기준 해상도 및 그리드 (원래 비율에 가까운 아담한 칸)
 BASE_W = 1080
 BASE_H = 680
-TOP_H = 68
-BOTTOM_H = 104
+TOP_H = 66
+BOTTOM_H = 92
 
-GRID_COLS = 9
-GRID_ROWS = 5
-CELL_W = 92
-CELL_H = 82
+GRID_COLS = 10
+GRID_ROWS = 6
+CELL_W = 78
+CELL_H = 68
 GRID_X0 = (BASE_W - GRID_COLS * CELL_W) // 2
-GRID_Y0 = TOP_H + 22
+GRID_Y0 = TOP_H + 26
 
-# Tkinter 호환 6자리 색상 팔레트 (#RRGGBB 전용)
-COL_BG_FALLBACK = "#1d2b22"
-COL_PANEL_TOP = "#2c2827"
-COL_PANEL_BOT = "#262322"
-COL_BORDER = "#5a524c"
-COL_TEXT = "#f3efe6"
-COL_MUTED = "#b8b0a4"
-COL_ACCENT = "#4ea86d"
-COL_WARN = "#d99b38"
-COL_GRID_LINE = "#6d8f6b"
-COL_GRID_HOVER = "#9be08a"
-COL_TOWER = "#4b89dc"
-COL_ENEMY = "#d9534f"
-COL_PROJ = "#ffe066"
+# 아기자기한 파스텔 & 따뜻한 나무톤 팔레트 (Tkinter 6자리 #RRGGBB 전용)
+COL_BG_FALLBACK = "#dff0d8"
+COL_PANEL_TOP = "#fdf7ec"
+COL_PANEL_BOT = "#fdf7ec"
+COL_BORDER = "#c9b393"
+COL_INK = "#4a3b32"
+COL_MUTED = "#857365"
+COL_MINT = "#8fd3b8"
+COL_APRICOT = "#f6bd85"
+COL_LAVENDER = "#b8b5ff"
+COL_ROSE = "#f28b9c"
+COL_GRID_OUTLINE = "#ffffff"
+COL_GRID_HOVER = "#ffe680"
+COL_TOWER = "#6fa8dc"
+COL_TOWER_RING = "#ffffff"
+COL_ENEMY = "#ef7b88"
+COL_PROJ = "#fff078"
 
 
 def resource_path(filename: str) -> str:
@@ -44,7 +53,7 @@ class Tower:
         self.row = row
         self.x = GRID_X0 + col * CELL_W + CELL_W // 2
         self.y = GRID_Y0 + row * CELL_H + CELL_H // 2
-        self.range = 195
+        self.range = 185
         self.cooldown = 0.0
         self.fire_interval = 0.65
         self.damage = 24
@@ -58,7 +67,7 @@ class Enemy:
         self.hp = hp
         self.max_hp = hp
         self.speed = speed
-        self.radius = 16
+        self.radius = 15
 
 
 class Projectile:
@@ -87,7 +96,6 @@ class LittleGuardianGame:
         )
         self.canvas.pack(fill="both", expand=True)
 
-        # 게임 상태
         self.speed_mult = 1
         self.paused = False
         self.fullscreen = False
@@ -104,7 +112,6 @@ class LittleGuardianGame:
         self.enemies = []
         self.projectiles = []
 
-        # 뷰포트 변환 상태
         self.view_w = BASE_W
         self.view_h = BASE_H
         self.scale = 1.0
@@ -112,11 +119,12 @@ class LittleGuardianGame:
         self.offset_y = 0.0
         self._resize_job = None
 
-        self.bg_orig = None
+        self.pil_bg = None
+        self.tk_bg_orig = None
         self.bg_photo = None
         self._init_background()
 
-        self.speed_button_rects = {}
+        self.speed_buttons = {}
         self.pause_rect_coords = (0, 0, 0, 0)
         self._rebuild_static_layout()
         self._bind_events()
@@ -126,37 +134,43 @@ class LittleGuardianGame:
 
     def _init_background(self):
         bg_path = resource_path("map_bg.png")
-        if os.path.exists(bg_path):
+        if not os.path.exists(bg_path):
+            return
+        if HAS_PIL:
             try:
-                self.bg_orig = tk.PhotoImage(file=bg_path)
-            except tk.TclError:
-                self.bg_orig = None
+                self.pil_bg = Image.open(bg_path).convert("RGB")
+                return
+            except Exception:
+                self.pil_bg = None
+        try:
+            self.tk_bg_orig = tk.PhotoImage(file=bg_path)
+        except tk.TclError:
+            self.tk_bg_orig = None
 
     def _update_bg_for_viewport(self, target_w: int, target_h: int):
-        if self.bg_orig is None:
-            self.bg_photo = None
+        w = max(1, int(target_w))
+        h = max(1, int(target_h))
+        if self.pil_bg is not None:
+            resample = getattr(Image, "Resampling", Image).BILINEAR
+            resized = self.pil_bg.resize((w, h), resample)
+            self.bg_photo = ImageTk.PhotoImage(resized)
             return
-        ow, oh = self.bg_orig.width(), self.bg_orig.height()
-        if ow <= 0 or oh <= 0:
-            self.bg_photo = None
+        if self.tk_bg_orig is not None:
+            ow, oh = self.tk_bg_orig.width(), self.tk_bg_orig.height()
+            img = self.tk_bg_orig
+            s = min(max(1, ow // w), max(1, oh // h))
+            if s > 1:
+                img = img.subsample(s, s)
+            self.bg_photo = img
             return
-        img = self.bg_orig
-        # 큰 이미지는 정수 비율로 축소해 메모리/속도 유지
-        sx = max(1, ow // max(1, target_w))
-        sy = max(1, oh // max(1, target_h))
-        s = min(sx, sy)
-        if s > 1:
-            img = img.subsample(s, s)
-        self.bg_photo = img
+        self.bg_photo = None
 
     def _compute_transform(self, w: int, h: int):
         self.view_w = max(1, w)
         self.view_h = max(1, h)
         self.scale = min(self.view_w / BASE_W, self.view_h / BASE_H)
-        scaled_w = BASE_W * self.scale
-        scaled_h = BASE_H * self.scale
-        self.offset_x = (self.view_w - scaled_w) / 2.0
-        self.offset_y = (self.view_h - scaled_h) / 2.0
+        self.offset_x = (self.view_w - BASE_W * self.scale) / 2.0
+        self.offset_y = (self.view_h - BASE_H * self.scale) / 2.0
 
     def to_screen(self, lx: float, ly: float):
         return self.offset_x + lx * self.scale, self.offset_y + ly * self.scale
@@ -168,57 +182,56 @@ class LittleGuardianGame:
 
     def _rebuild_static_layout(self):
         self.canvas.delete("all")
-        self._update_bg_for_viewport(self.view_w, self.view_h)
 
-        # 전체 레터박스 배경
-        self.canvas.create_rectangle(0, 0, self.view_w, self.view_h, fill=COL_BG_FALLBACK, outline="", tags="bg")
-
-        # 보드 영역 배경
+        # 배경 이미지가 전장을 가득 채우도록 (격자 채우기 없음)
         bx1, by1 = self.to_screen(0, 0)
         bx2, by2 = self.to_screen(BASE_W, BASE_H)
-        if self.bg_photo is not None:
-            self.canvas.create_image(
-                (bx1 + bx2) / 2.0, (by1 + by2) / 2.0,
-                anchor="center", image=self.bg_photo, tags="bg"
-            )
-        else:
-            self.canvas.create_rectangle(bx1, by1, bx2, by2, fill="#23382b", outline="", tags="bg")
+        board_w = max(1, int(bx2 - bx1))
+        board_h = max(1, int(by2 - by1))
 
-        # 그리드 칸
+        self.canvas.create_rectangle(0, 0, self.view_w, self.view_h, fill=COL_BG_FALLBACK, outline="", tags="bg")
+        self._update_bg_for_viewport(board_w, board_h)
+        if self.bg_photo is not None:
+            self.canvas.create_image(bx1, by1, anchor="nw", image=self.bg_photo, tags="bg")
+
+        # 얇고 은은한 점선 격자만 표시
+        dash_pat = (4, 4)
         for r in range(GRID_ROWS):
             for c in range(GRID_COLS):
                 x1, y1 = self.to_screen(GRID_X0 + c * CELL_W, GRID_Y0 + r * CELL_H)
                 x2, y2 = self.to_screen(GRID_X0 + (c + 1) * CELL_W, GRID_Y0 + (r + 1) * CELL_H)
-                fill_col = "#2f4d38" if (r + c) % 2 == 0 else "#355740"
                 self.canvas.create_rectangle(
                     x1, y1, x2, y2,
-                    fill=fill_col, outline=COL_GRID_LINE, width=1, tags="grid"
+                    fill="",
+                    outline=COL_GRID_OUTLINE,
+                    dash=dash_pat,
+                    width=1,
+                    tags="grid",
                 )
 
-        # 상단 HUD 바 (창 전체 가로 채움)
+        # 상단 파스텔 크림 HUD
         top_h_px = max(44, TOP_H * self.scale)
-        self.canvas.create_rectangle(0, 0, self.view_w, top_h_px, fill=COL_PANEL_TOP, outline=COL_BORDER)
-        font_hud = max(9, int(12 * self.scale))
+        self.canvas.create_rectangle(0, 0, self.view_w, top_h_px, fill=COL_PANEL_TOP, outline=COL_BORDER, width=2)
         self.hud_text_id = self.canvas.create_text(
-            16, top_h_px / 2.0, anchor="w", fill=COL_TEXT,
-            font=("Malgun Gothic", font_hud, "bold"), text=""
+            18, top_h_px / 2.0, anchor="w", fill=COL_INK,
+            font=("Malgun Gothic", max(9, int(12 * self.scale)), "bold"), text=""
         )
 
-        # 배속 버튼 & 일시정지 버튼
-        btn_h = max(26, (TOP_H - 32) * self.scale)
+        # 배속 & 일시정지 버튼
+        btn_h = max(26, (TOP_H - 26) * self.scale)
         btn_y1 = (top_h_px - btn_h) / 2.0
         btn_y2 = btn_y1 + btn_h
-        btn_w = max(42, 54 * self.scale)
-        gap = max(8, 11 * self.scale)
-        pause_w = max(68, 95 * self.scale)
+        btn_w = max(42, 52 * self.scale)
+        gap = max(7, 10 * self.scale)
+        pause_w = max(68, 92 * self.scale)
 
         px2 = self.view_w - 16
         px1 = px2 - pause_w
         self.pause_rect_coords = (px1, btn_y1, px2, btn_y2)
-        self.pause_rect = self.canvas.create_rectangle(px1, btn_y1, px2, btn_y2, fill="#3d3836", outline=COL_BORDER)
+        self.pause_rect = self.canvas.create_rectangle(px1, btn_y1, px2, btn_y2, fill="#efe6d5", outline=COL_BORDER, width=1)
         self.pause_label = self.canvas.create_text(
             (px1 + px2) / 2.0, (btn_y1 + btn_y2) / 2.0,
-            fill=COL_TEXT, font=("Malgun Gothic", max(8, int(10 * self.scale)), "bold"), text="일시정지"
+            fill=COL_INK, font=("Malgun Gothic", max(8, int(10 * self.scale)), "bold"), text="일시정지"
         )
 
         self.speed_buttons = {}
@@ -226,31 +239,30 @@ class LittleGuardianGame:
         for mult, text in [(4, "4x"), (2, "2x"), (1, "1x")]:
             x2 = cursor_x
             x1 = x2 - btn_w
-            rect = self.canvas.create_rectangle(x1, btn_y1, x2, btn_y2, fill="#3d3836", outline=COL_BORDER)
+            rect = self.canvas.create_rectangle(x1, btn_y1, x2, btn_y2, fill="#efe6d5", outline=COL_BORDER, width=1)
             label = self.canvas.create_text(
                 (x1 + x2) / 2.0, (btn_y1 + btn_y2) / 2.0,
-                fill=COL_TEXT, font=("Malgun Gothic", max(8, int(10 * self.scale)), "bold"), text=text
+                fill=COL_INK, font=("Malgun Gothic", max(8, int(10 * self.scale)), "bold"), text=text
             )
             self.speed_buttons[mult] = (rect, label)
             cursor_x = x1 - gap
 
-        # 하단 패널 (창 전체 가로 채움)
-        bot_h_px = max(56, BOTTOM_H * self.scale)
+        # 하단 파스텔 패널
+        bot_h_px = max(54, BOTTOM_H * self.scale)
         bot_y1 = self.view_h - bot_h_px
-        self.canvas.create_rectangle(0, bot_y1, self.view_w, self.view_h, fill=COL_PANEL_BOT, outline=COL_BORDER)
+        self.canvas.create_rectangle(0, bot_y1, self.view_w, self.view_h, fill=COL_PANEL_BOT, outline=COL_BORDER, width=2)
         self.canvas.create_text(
-            18, bot_y1 + bot_h_px * 0.34, anchor="w", fill=COL_TEXT,
+            18, bot_y1 + bot_h_px * 0.34, anchor="w", fill=COL_INK,
             font=("Malgun Gothic", max(8, int(11 * self.scale)), "bold"),
-            text="좌클릭: 건설 (50G)  |  우클릭: 철거 (30G)  |  1,2,4: 배속  |  Space: 정지  |  F11: 전체화면  |  R: 크기초기화"
+            text="좌클릭: 수호탑 건설 (50G)  |  우클릭: 철거 (+30G)  |  1,2,4: 배속  |  Space: 정지  |  F11: 전체화면  |  R: 초기화"
         )
         self.status_text_id = self.canvas.create_text(
             18, bot_y1 + bot_h_px * 0.72, anchor="w", fill=COL_MUTED,
-            font=("Malgun Gothic", max(8, int(10 * self.scale))), text="준비 완료"
+            font=("Malgun Gothic", max(8, int(10 * self.scale))), text="숲을 지켜주세요!"
         )
 
-        # 호버 사각형
         self.hover_rect = self.canvas.create_rectangle(
-            0, 0, 0, 0, outline=COL_GRID_HOVER, width=max(1, int(2 * self.scale)), state="hidden"
+            0, 0, 0, 0, outline=COL_GRID_HOVER, width=max(2, int(3 * self.scale)), state="hidden"
         )
         self._refresh_hover_rect()
         self.render_dynamic()
@@ -265,6 +277,7 @@ class LittleGuardianGame:
         self.root.bind("<Key-4>", lambda e: self.set_speed(4))
         self.root.bind("<space>", lambda e: self.toggle_pause())
         self.root.bind("<F11>", lambda e: self.toggle_fullscreen())
+        self.root.bind("<Escape>", lambda e: self._exit_fullscreen())
         self.root.bind("<Key-r>", lambda e: self.reset_window_size())
         self.root.bind("<Key-R>", lambda e: self.reset_window_size())
 
@@ -274,7 +287,7 @@ class LittleGuardianGame:
         self._compute_transform(event.width, event.height)
         if self._resize_job is not None:
             self.root.after_cancel(self._resize_job)
-        self._resize_job = self.root.after(40, self._apply_resize)
+        self._resize_job = self.root.after(45, self._apply_resize)
 
     def _apply_resize(self):
         self._resize_job = None
@@ -283,6 +296,11 @@ class LittleGuardianGame:
     def toggle_fullscreen(self):
         self.fullscreen = not self.fullscreen
         self.root.attributes("-fullscreen", self.fullscreen)
+
+    def _exit_fullscreen(self):
+        if self.fullscreen:
+            self.fullscreen = False
+            self.root.attributes("-fullscreen", False)
 
     def reset_window_size(self):
         self.fullscreen = False
@@ -298,11 +316,11 @@ class LittleGuardianGame:
 
     def set_speed(self, mult: int):
         self.speed_mult = mult
-        self.set_status(f"배속이 {mult}x로 변경되었습니다.")
+        self.set_status(f"배속 {mult}x")
 
     def toggle_pause(self):
         self.paused = not self.paused
-        self.set_status("일시정지됨" if self.paused else "게임 진행 중")
+        self.set_status("일시정지" if self.paused else "진행 중")
 
     def set_status(self, msg: str):
         if hasattr(self, "status_text_id"):
@@ -338,19 +356,16 @@ class LittleGuardianGame:
 
         lx, ly = self.to_logical(event.x, event.y)
         cell = self.cell_at_logical(lx, ly)
-        if not cell:
-            return
-        if cell in self.towers:
-            self.set_status("이미 건물이 있는 칸입니다.")
+        if not cell or cell in self.towers:
             return
         if self.gold < 50:
-            self.set_status("골드가 부족합니다. (필요: 50G)")
+            self.set_status("골드가 부족해요 (50G 필요)")
             return
 
         self.gold -= 50
         col, row = cell
         self.towers[cell] = Tower(col, row)
-        self.set_status(f"({col + 1}, {row + 1}) 칸에 타워 건설 완료")
+        self.set_status(f"({col + 1}, {row + 1}) 칸에 수호탑 설치!")
 
     def on_right_click(self, event):
         lx, ly = self.to_logical(event.x, event.y)
@@ -358,7 +373,7 @@ class LittleGuardianGame:
         if cell and cell in self.towers:
             del self.towers[cell]
             self.gold += 30
-            self.set_status("타워 철거 완료 (+30G)")
+            self.set_status("수호탑 철거 (+30G)")
 
     def update_game(self, dt: float):
         if self.lives <= 0:
@@ -379,15 +394,15 @@ class LittleGuardianGame:
             self.enemies_to_spawn = 6 + self.wave * 2
             self.set_status(f"웨이브 {self.wave} 시작! (+40G)")
 
-        remaining_enemies = []
+        remaining = []
         for enemy in self.enemies:
             enemy.x -= enemy.speed * dt
             if enemy.x < GRID_X0 - 10:
                 self.lives -= 1
-                self.set_status("적이 방어선을 돌파했습니다!")
+                self.set_status("적이 지나갔어요!")
             else:
-                remaining_enemies.append(enemy)
-        self.enemies = remaining_enemies
+                remaining.append(enemy)
+        self.enemies = remaining
 
         for tower in self.towers.values():
             tower.cooldown = max(0.0, tower.cooldown - dt)
@@ -404,10 +419,10 @@ class LittleGuardianGame:
                 self.projectiles.append(Projectile(tower.x, tower.y, target, tower.damage))
                 tower.cooldown = tower.fire_interval
 
-        alive_enemies = set(self.enemies)
+        alive = set(self.enemies)
         next_projs = []
         for proj in self.projectiles:
-            if proj.target not in alive_enemies:
+            if proj.target not in alive:
                 continue
             dx = proj.target.x - proj.x
             dy = proj.target.y - proj.y
@@ -415,8 +430,8 @@ class LittleGuardianGame:
             step = proj.speed * dt
             if dist <= step or dist == 0:
                 proj.target.hp -= proj.damage
-                if proj.target.hp <= 0 and proj.target in alive_enemies:
-                    alive_enemies.remove(proj.target)
+                if proj.target.hp <= 0 and proj.target in alive:
+                    alive.remove(proj.target)
                     self.gold += 15
                     self.score += 100
             else:
@@ -424,61 +439,61 @@ class LittleGuardianGame:
                 proj.y += (dy / dist) * step
                 next_projs.append(proj)
 
-        self.enemies = list(alive_enemies)
+        self.enemies = list(alive)
         self.projectiles = next_projs
 
     def render_dynamic(self):
-        state_str = " [PAUSED]" if self.paused else (" [GAME OVER]" if self.lives <= 0 else "")
+        state_str = " · PAUSED" if self.paused else (" · GAME OVER" if self.lives <= 0 else "")
         self.canvas.itemconfig(
             self.hud_text_id,
-            text=f"웨이브 {self.wave}  |  골드 {self.gold}G  |  생명 {self.lives}  |  점수 {self.score}{state_str}",
+            text=f"웨이브 {self.wave}   골드 {self.gold}G   생명 {self.lives}   점수 {self.score}{state_str}",
         )
         for mult, (rect, label) in self.speed_buttons.items():
             active = (mult == self.speed_mult)
-            self.canvas.itemconfig(rect, fill=COL_ACCENT if active else "#3d3836")
-            self.canvas.itemconfig(label, fill="#111111" if active else COL_TEXT)
-        self.canvas.itemconfig(self.pause_rect, fill=COL_WARN if self.paused else "#3d3836")
+            self.canvas.itemconfig(rect, fill=COL_MINT if active else "#efe6d5")
+            self.canvas.itemconfig(label, fill=COL_INK)
+        self.canvas.itemconfig(self.pause_rect, fill=COL_APRICOT if self.paused else "#efe6d5")
 
         self.canvas.delete("dynamic")
 
-        r_tower = max(8, (min(CELL_W, CELL_H) / 2.0 - 10) * self.scale)
+        r_tower = max(9, (min(CELL_W, CELL_H) / 2.0 - 9) * self.scale)
         for tower in self.towers.values():
             sx, sy = self.to_screen(tower.x, tower.y)
             self.canvas.create_oval(
                 sx - r_tower, sy - r_tower, sx + r_tower, sy + r_tower,
-                fill=COL_TOWER, outline="#d7e9ff", width=max(1, int(2 * self.scale)), tags="dynamic"
+                fill=COL_TOWER, outline=COL_TOWER_RING, width=max(2, int(2.5 * self.scale)), tags="dynamic"
             )
             self.canvas.create_text(
-                sx, sy, fill="#ffffff", font=("Malgun Gothic", max(7, int(9 * self.scale)), "bold"),
-                text="T", tags="dynamic"
+                sx, sy, fill="#ffffff", font=("Malgun Gothic", max(8, int(10 * self.scale)), "bold"),
+                text="★", tags="dynamic"
             )
 
         for enemy in self.enemies:
             sx, sy = self.to_screen(enemy.x, enemy.y)
-            r = max(6, enemy.radius * self.scale)
+            r = max(7, enemy.radius * self.scale)
             self.canvas.create_oval(
                 sx - r, sy - r, sx + r, sy + r,
-                fill=COL_ENEMY, outline="#ffd6d4", width=max(1, int(2 * self.scale)), tags="dynamic"
+                fill=COL_ENEMY, outline="#ffffff", width=max(1.5, 2 * self.scale), tags="dynamic"
             )
             hp_ratio = max(0.0, enemy.hp / enemy.max_hp)
-            bar_w = max(14, 32 * self.scale)
+            bar_w = max(16, 32 * self.scale)
             bar_h = max(3, 5 * self.scale)
-            bar_y = sy - r - max(5, 8 * self.scale)
+            bar_y = sy - r - max(6, 8 * self.scale)
             self.canvas.create_rectangle(
                 sx - bar_w / 2.0, bar_y, sx + bar_w / 2.0, bar_y + bar_h,
-                fill="#222222", outline="", tags="dynamic"
+                fill="#fff7ec", outline=COL_BORDER, tags="dynamic"
             )
             self.canvas.create_rectangle(
                 sx - bar_w / 2.0, bar_y, sx - bar_w / 2.0 + bar_w * hp_ratio, bar_y + bar_h,
-                fill=COL_ACCENT, outline="", tags="dynamic"
+                fill=COL_MINT, outline="", tags="dynamic"
             )
 
-        r_proj = max(3, 5 * self.scale)
+        r_proj = max(3, 5.5 * self.scale)
         for proj in self.projectiles:
             sx, sy = self.to_screen(proj.x, proj.y)
             self.canvas.create_oval(
                 sx - r_proj, sy - r_proj, sx + r_proj, sy + r_proj,
-                fill=COL_PROJ, outline="", tags="dynamic"
+                fill=COL_PROJ, outline="#f5b841", width=1, tags="dynamic"
             )
 
     def tick(self):
