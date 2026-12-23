@@ -69,7 +69,7 @@ class Game:
 
     def draw_top(self):
         c=self.canvas
-        c.create_rectangle(14,12,1266,84,fill="#302b2acc",outline="#d7bd91",width=3)
+        c.create_rectangle(14,12,1266,84,fill="#302b2a",outline="#d7bd91",width=3)
         c.create_text(38,32,text="🐱",font=("Segoe UI Emoji",27),fill=WHITE)
         c.create_text(105,30,text="꼬마 수호대",font=("맑은 고딕",17,"bold"),fill=WHITE)
         c.create_text(105,57,text=f"수호대 Lv.{1+self.wave//3}",font=("맑은 고딕",10),fill="#e9d5b3")
